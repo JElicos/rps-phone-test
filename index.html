@@ -524,7 +524,6 @@ function onGo(){
   goMode = true; goArmed = true;
   confirmed = "-"; lastSent = null; resetHist(performance.now());
   resultUntil = 0;
-  if (navigator.vibrate) navigator.vibrate(80);
 }
 
 function showResult(g){
@@ -534,7 +533,6 @@ function showResult(g){
   setText("resVs", g.rb ? `나 ${EMOJI[g.h]} ${KO[g.h]}  vs  로봇 ${EMOJI[g.rb]} ${KO[g.rb]}` : `나 ${EMOJI[g.h]} ${KO[g.h]}`);
   resultUntil = performance.now() + RESULT_SHOW_MS;
   el.hidden = false;
-  if (navigator.vibrate) navigator.vibrate(g.r === "WIN" ? [60,60,60] : 120);
 }
 
 let games = [];
@@ -724,7 +722,6 @@ $("teaser").addEventListener("click", () => {
   const t = currentType; if (!t || revealing) return;
   revealing = true;
   const tz = $("teaser"); tz.classList.add("fly");
-  if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
   setTimeout(() => {
     tz.hidden = true; tz.classList.remove("fly");
     setRevealed(t.key); revealing = false;
@@ -737,7 +734,6 @@ $("teaser").addEventListener("click", () => {
       $("typeWrap").appendChild(pop); setTimeout(() => pop.remove(), 2300);
       setTimeout(() => sparks(true), 450);
     }
-    if (navigator.vibrate) navigator.vibrate(hid ? [100, 60, 100, 60, 200] : 120);
   }, 650);
 });
 function renderAll(){
