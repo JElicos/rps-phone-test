@@ -97,6 +97,22 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .tags span{background:rgba(255,255,255,.08);border-radius:999px;padding:3px 10px;font-size:12.5px;color:#e5e9ef}
 .typeCard .tStat{font-size:12.5px;color:var(--muted)}
 .saveBtn{align-self:flex-start;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);padding:8px 14px;font-size:13.5px;border-radius:12px;margin-top:4px}
+.typeWrap{position:relative;perspective:1200px}
+.teaser{width:100%;position:relative;overflow:hidden;border-radius:18px;padding:26px 18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;
+  background:linear-gradient(135deg,#251c3a,#1a2236);border:1px solid #4b3f6e;color:var(--fg);animation:bob 2.4s ease-in-out infinite}
+.teaser::before{content:"";position:absolute;inset:-40%;background:linear-gradient(115deg,transparent 40%,rgba(255,255,255,.12) 50%,transparent 60%);animation:shine 2.8s linear infinite}
+.teaser .qEm{font-size:52px;line-height:1;filter:drop-shadow(0 6px 16px rgba(160,120,255,.45))}
+.teaser .qTitle{font-size:20px;font-weight:900;letter-spacing:-.02em}
+.teaser .qSub{font-size:13.5px;color:var(--muted)}
+.teaser .qTap{margin-top:4px;font-size:13px;font-weight:700;color:#1a1206;background:linear-gradient(90deg,var(--accent),var(--accent2));padding:7px 14px;border-radius:999px}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes shine{from{transform:translateX(-60%)}to{transform:translateX(60%)}}
+.teaser.fly{animation:fly .7s cubic-bezier(.5,-0.3,.7,1) forwards;pointer-events:none}
+@keyframes fly{0%{transform:translate(0,0) rotate(0) scale(1);opacity:1}30%{transform:translate(0,8px) rotate(-4deg) scale(.97);opacity:1}100%{transform:translate(70%,-140%) rotate(28deg) scale(.6);opacity:0}}
+.typeCard.reveal{animation:flipIn .75s cubic-bezier(.2,.8,.25,1.15) both}
+@keyframes flipIn{0%{transform:rotateY(-100deg) scale(.7);opacity:0}60%{opacity:1}100%{transform:rotateY(0) scale(1);opacity:1}}
+.spark{position:absolute;pointer-events:none;font-size:22px;animation:spark .9s ease-out forwards;z-index:5}
+@keyframes spark{from{transform:translate(0,0) scale(.4);opacity:1}to{transform:translate(var(--dx),var(--dy)) scale(1.1);opacity:0}}
 .foot{text-align:center;color:var(--muted);font-size:12px;padding:6px 0}
 .toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#0b0e14;border:1px solid var(--line);border-radius:12px;padding:10px 16px;font-size:14px;max-width:90vw;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:10}
 </style>
@@ -165,6 +181,13 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
     <h2>나의 플레이 스타일</h2>
     <p class="sub" id="styleSub">10판 이상 플레이하면 습관을 분석해 드려요.</p>
     <p class="sub">로봇이 시작 신호를 보낸 뒤 낸 손만 기록해요.</p>
+    <div class="typeWrap" id="typeWrap">
+    <button class="teaser" id="teaser" hidden>
+      <div class="qEm" aria-hidden="true">🔮</div>
+      <div class="qTitle" id="qTitle">당신도 모르는 당신의 습관은?</div>
+      <div class="qSub" id="qSub"></div>
+      <div class="qTap">눌러서 확인하기</div>
+    </button>
     <div class="typeCard" id="typeCard" hidden>
       <div class="tEm" id="tEm"></div>
       <div class="tKicker">나의 플레이 유형</div>
@@ -173,6 +196,7 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
       <div class="tags" id="tTags"></div>
       <div class="tStat" id="tStat"></div>
       <button class="saveBtn" id="btnSaveCard">이미지로 저장</button>
+    </div>
     </div>
     <div class="bars" id="bars"></div>
     <ul class="insights" id="insights"></ul>
@@ -590,10 +614,23 @@ function playType(a){
   if (a.tried) tags.push(`예측 적중 ${pct(a.hit/a.tried)}`);
   return {key, ...TYPE_INFO[key], tags, n:a.n, hit:a.hit, tried:a.tried};
 }
-let currentType = null;
+let currentType = null, revealing = false;
+const REVEAL_KEY = "rps_robot_revealed";
+let revealedKey = "";
+try { revealedKey = localStorage.getItem(REVEAL_KEY) || ""; } catch(_) {}
+function setRevealed(k){ revealedKey = k; try { k ? localStorage.setItem(REVEAL_KEY, k) : localStorage.removeItem(REVEAL_KEY); } catch(_) {} }
+function spoilers(show){ for (const id of ["bars","insights","predict"]) $(id).style.display = show ? "" : "none"; }
 function renderType(a){
   const t = playType(a); currentType = t;
-  $("typeCard").hidden = !t;
+  if (revealing) return;
+  const hidden = !!t && t.key !== revealedKey;
+  $("teaser").hidden = !hidden;
+  $("typeCard").hidden = !t || hidden;
+  spoilers(!hidden);
+  if (hidden) {
+    setText("qTitle", revealedKey ? "습관이 달라졌어요. 지금의 당신은?" : "당신도 모르는 당신의 습관은?");
+    setText("qSub", `${t.n}판의 기록을 분석했어요`);
+  }
   if (!t) return;
   setText("tEm", t.em); setText("tName", t.name); setText("tDesc", t.desc);
   const box = $("tTags"); box.innerHTML = "";
@@ -649,6 +686,30 @@ async function saveTypeCard(){
   toast("이미지를 저장했어요.");
 }
 $("btnSaveCard").addEventListener("click", saveTypeCard);
+function sparks(){
+  const wrap = $("typeWrap"), em = ["✨","⭐","✨","💫","✨","⭐"];
+  for (let i = 0; i < 10; i++) {
+    const sp = document.createElement("span"); sp.className = "spark"; sp.textContent = em[i % em.length];
+    sp.style.left = "50%"; sp.style.top = "40%";
+    const ang = Math.PI * 2 * i / 10, r = 110 + Math.random() * 60;
+    sp.style.setProperty("--dx", `${Math.cos(ang) * r}px`); sp.style.setProperty("--dy", `${Math.sin(ang) * r * .7}px`);
+    wrap.appendChild(sp); setTimeout(() => sp.remove(), 950);
+  }
+}
+$("teaser").addEventListener("click", () => {
+  const t = currentType; if (!t || revealing) return;
+  revealing = true;
+  const tz = $("teaser"); tz.classList.add("fly");
+  if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+  setTimeout(() => {
+    tz.hidden = true; tz.classList.remove("fly");
+    setRevealed(t.key); revealing = false;
+    renderAll();
+    const card = $("typeCard"); card.classList.remove("reveal"); void card.offsetWidth; card.classList.add("reveal");
+    sparks();
+    if (navigator.vibrate) navigator.vibrate(120);
+  }, 650);
+});
 function renderAll(){
   setText("sWin", session.WIN); setText("sDraw", session.DRAW); setText("sLose", session.LOSE);
   const tot = {WIN:0,DRAW:0,LOSE:0}; for (const g of games) if (tot[g.r] !== undefined) tot[g.r]++;
@@ -778,7 +839,7 @@ let clearArmedAt = 0;
 $("btnClear").addEventListener("click", () => {
   const now = Date.now();
   if (now - clearArmedAt > 4000) { clearArmedAt = now; $("btnClear").textContent = "정말 지울까요? 한 번 더 누르세요"; setTimeout(() => { $("btnClear").textContent = "플레이 기록 모두 지우기"; }, 4000); return; }
-  clearArmedAt = 0; games = []; session.WIN = session.DRAW = session.LOSE = 0; saveGames();
+  clearArmedAt = 0; games = []; session.WIN = session.DRAW = session.LOSE = 0; saveGames(); setRevealed("");
   $("btnClear").textContent = "플레이 기록 모두 지우기"; toast("기록을 모두 지웠어요."); renderAll();
 });
 
