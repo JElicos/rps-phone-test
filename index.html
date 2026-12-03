@@ -98,6 +98,13 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .typeCard .tStat{font-size:12.5px;color:var(--muted)}
 .saveBtn{align-self:flex-start;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);padding:8px 14px;font-size:13.5px;border-radius:12px;margin-top:4px}
 .typeWrap{position:relative;perspective:1200px}
+.typeCard.hiddenType{border:2px solid transparent;background:linear-gradient(135deg,#1f1834,#14202e) padding-box,linear-gradient(90deg,#ff5f6d,#ffc371,#47e891,#3fa7ff,#b66dff,#ff5f6d,#ffc371) border-box;background-size:100% 100%,300% 100%;animation:rainbow 3s linear infinite;box-shadow:0 0 28px rgba(182,109,255,.35)}
+.typeCard.hiddenType.reveal{animation:flipIn .75s cubic-bezier(.2,.8,.25,1.15) both,rainbow 3s linear infinite}
+@keyframes rainbow{from{background-position:0 0,0% 50%}to{background-position:0 0,100% 50%}}
+.typeCard .hBadge{position:absolute;top:14px;right:14px;font-size:12px;font-weight:900;letter-spacing:.12em;color:#160f24;padding:4px 10px;border-radius:999px;background:linear-gradient(90deg,#ff5f6d,#ffc371,#47e891,#3fa7ff,#b66dff)}
+.typeCard.hiddenType .tKicker{background:linear-gradient(90deg,#ffc371,#47e891,#3fa7ff,#b66dff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hiddenPop{position:absolute;left:50%;top:6px;transform:translateX(-50%);z-index:6;pointer-events:none;white-space:nowrap;font-weight:900;font-size:22px;padding:8px 18px;border-radius:999px;color:#160f24;background:linear-gradient(90deg,#ff5f6d,#ffc371,#47e891,#3fa7ff,#b66dff);box-shadow:0 8px 24px rgba(0,0,0,.4);animation:hpop 2.2s ease-out forwards}
+@keyframes hpop{0%{transform:translate(-50%,10px) scale(.5);opacity:0}15%{transform:translate(-50%,-6px) scale(1.12);opacity:1}25%{transform:translate(-50%,0) scale(1)}80%{opacity:1}100%{transform:translate(-50%,-24px);opacity:0}}
 .teaser{width:100%;position:relative;overflow:hidden;border-radius:18px;padding:26px 18px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px;
   background:linear-gradient(135deg,#251c3a,#1a2236);border:1px solid #4b3f6e;color:var(--fg);animation:bob 2.4s ease-in-out infinite}
 .teaser::before{content:"";position:absolute;inset:-40%;background:linear-gradient(115deg,transparent 40%,rgba(255,255,255,.12) 50%,transparent 60%);animation:shine 2.8s linear infinite}
@@ -190,7 +197,8 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
     </button>
     <div class="typeCard" id="typeCard" hidden>
       <div class="tEm" id="tEm"></div>
-      <div class="tKicker">나의 플레이 유형</div>
+      <div class="hBadge" id="hBadge" hidden>HIDDEN</div>
+      <div class="tKicker" id="tKicker">나의 플레이 유형</div>
       <div class="tName" id="tName"></div>
       <p class="tDesc" id="tDesc"></p>
       <div class="tags" id="tTags"></div>
@@ -635,6 +643,9 @@ function renderType(a){
   }
   if (!t) return;
   setText("tEm", t.em); setText("tName", t.name); setText("tDesc", t.desc);
+  const hid = t.key === "PATTERN";
+  $("typeCard").classList.toggle("hiddenType", hid); $("hBadge").hidden = !hid;
+  setText("tKicker", hid ? "히든 플레이 유형" : "나의 플레이 유형");
   const box = $("tTags"); box.innerHTML = "";
   for (const x of t.tags) { const sp = document.createElement("span"); sp.textContent = x; box.appendChild(sp); }
   setText("tStat", `${t.n}판 기록 기준 · 기록이 쌓이면 유형이 바뀔 수 있어요`);
@@ -658,7 +669,17 @@ async function saveTypeCard(){
   c.fillStyle = g; c.fillRect(0, 0, W, H);
   const F = '"Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif';
   c.textBaseline = "top";
-  c.fillStyle = "#ffb020"; c.font = `700 40px ${F}`; c.fillText("가위바위보 로봇 · 나의 플레이 유형", 90, 110);
+  const hid = t.key === "PATTERN";
+  if (hid) {
+    const rg = c.createLinearGradient(0, 0, W, H);
+    ["#ff5f6d","#ffc371","#47e891","#3fa7ff","#b66dff"].forEach((col, i) => rg.addColorStop(i / 4, col));
+    c.strokeStyle = rg; c.lineWidth = 16; c.beginPath(); c.roundRect(24, 24, W - 48, H - 48, 48); c.stroke();
+    c.font = `900 38px ${F}`;
+    const bw = c.measureText("HIDDEN").width + 60;
+    c.fillStyle = rg; c.beginPath(); c.roundRect(W - 90 - bw, 96, bw, 68, 34); c.fill();
+    c.fillStyle = "#160f24"; c.fillText("HIDDEN", W - 90 - bw + 30, 108);
+  }
+  c.fillStyle = "#ffb020"; c.font = `700 40px ${F}`; c.fillText(hid ? "가위바위보 로봇 · 히든 플레이 유형" : "가위바위보 로봇 · 나의 플레이 유형", 90, 110);
   c.font = `220px ${F}`; c.fillText(t.em, 80, 220);
   c.fillStyle = "#ffffff"; c.font = `900 104px ${F}`; c.fillText(t.name, 90, 520);
   c.fillStyle = "#d6dce5"; c.font = `500 46px ${F}`;
@@ -688,12 +709,13 @@ async function saveTypeCard(){
   toast("이미지를 저장했어요.");
 }
 $("btnSaveCard").addEventListener("click", saveTypeCard);
-function sparks(){
-  const wrap = $("typeWrap"), em = ["✨","⭐","✨","💫","✨","⭐"];
-  for (let i = 0; i < 10; i++) {
+function sparks(big){
+  const wrap = $("typeWrap"), em = big ? ["🌈","✨","💎","⭐","💫","🎉"] : ["✨","⭐","✨","💫","✨","⭐"];
+  const N = big ? 22 : 10;
+  for (let i = 0; i < N; i++) {
     const sp = document.createElement("span"); sp.className = "spark"; sp.textContent = em[i % em.length];
     sp.style.left = "50%"; sp.style.top = "40%";
-    const ang = Math.PI * 2 * i / 10, r = 110 + Math.random() * 60;
+    const ang = Math.PI * 2 * i / N, r = (big ? 140 : 110) + Math.random() * 60;
     sp.style.setProperty("--dx", `${Math.cos(ang) * r}px`); sp.style.setProperty("--dy", `${Math.sin(ang) * r * .7}px`);
     wrap.appendChild(sp); setTimeout(() => sp.remove(), 950);
   }
@@ -708,8 +730,14 @@ $("teaser").addEventListener("click", () => {
     setRevealed(t.key); revealing = false;
     renderAll();
     const card = $("typeCard"); card.classList.remove("reveal"); void card.offsetWidth; card.classList.add("reveal");
-    sparks();
-    if (navigator.vibrate) navigator.vibrate(120);
+    const hid = t.key === "PATTERN";
+    sparks(hid);
+    if (hid) {
+      const pop = document.createElement("div"); pop.className = "hiddenPop"; pop.textContent = "히든 유형 발견!";
+      $("typeWrap").appendChild(pop); setTimeout(() => pop.remove(), 2300);
+      setTimeout(() => sparks(true), 450);
+    }
+    if (navigator.vibrate) navigator.vibrate(hid ? [100, 60, 100, 60, 200] : 120);
   }, 650);
 });
 function renderAll(){
