@@ -54,6 +54,9 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--muted);text-align:center;padding:20px}
 .spin{width:34px;height:34px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
+.camBtn{position:absolute;top:12px;right:12px;background:rgba(10,13,20,.72);backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;z-index:3}
+.camOff{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:var(--bg2);color:var(--muted);text-align:center;padding:20px;z-index:2}
+.camOff .cta{width:auto;padding:12px 22px;font-size:15px}
 .banner{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#3a1f22;border:1px solid #5c2a2e;border-radius:14px;padding:10px 14px;font-size:14px}
 .banner button{background:var(--lose);color:#1b0b0b;font-weight:700;padding:8px 12px;border-radius:10px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;display:flex;flex-direction:column;gap:14px}
@@ -127,6 +130,12 @@ details.card[open] summary::after{content:"－"}
         <div class="big" id="resBig"></div>
         <div class="vs" id="resVs"></div>
       </div>
+      <div class="camOff" id="camOff" hidden>
+        <div style="font-size:34px" aria-hidden="true">📷</div>
+        <div>카메라가 꺼져 있어요.</div>
+        <button class="cta" id="btnCamOn">카메라 켜기</button>
+      </div>
+      <button class="camBtn" id="btnCamOff" hidden>카메라 끄기</button>
       <div class="loading" id="loading"><div class="spin"></div><div id="loadingText">준비 중이에요…</div></div>
     </div>
   </section>
@@ -165,6 +174,7 @@ details.card[open] summary::after{content:"－"}
       <label class="opt">화면 좌우 반전 <input type="checkbox" id="optMirror"></label>
       <label class="opt">손 관절 표시 <input type="checkbox" id="optDraw" checked></label>
       <label class="opt">판 기록 저장 <input type="checkbox" id="optRec" checked></label>
+      <button class="sbtn" id="btnCam">카메라 끄기</button>
       <button class="sbtn" id="btnFlip">앞/뒤 카메라 바꾸기</button>
       <button class="sbtn" id="btnConnect">로봇 연결하기</button>
       <button class="sbtn" id="btnExport">플레이 기록 복사 (CSV)</button>
@@ -328,6 +338,7 @@ async function fillCameraList(){
 }
 $("optCam").addEventListener("change", async e => {
   prefs.deviceId = e.target.value; prefs.zoom = null; savePrefs();
+  if (!stream) return;
   try { await startCamera(); } catch(_) { toast("이 카메라를 켜지 못했어요."); }
 });
 $("optMirror").addEventListener("change", applyMirror);
@@ -341,13 +352,41 @@ $("btnFlip").addEventListener("click", async () => {
 
 let wakeLock = null;
 async function keepAwake(){ try { wakeLock = await navigator.wakeLock?.request("screen"); } catch(_) {} }
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && running) keepAwake(); });
+function setCamUi(on){
+  $("camOff").hidden = on; $("btnCamOff").hidden = !on;
+  $("btnCam").textContent = on ? "카메라 끄기" : "카메라 켜기";
+}
+function stopCamera(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; video.srcObject = null;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  confirmed = "-"; lastSent = null; goArmed = false; resultUntil = 0;
+  $("mine").hidden = true; $("result").hidden = true;
+  try { wakeLock?.release(); } catch(_) {}
+  wakeLock = null;
+  setCamUi(false);
+}
+async function cameraOn(){
+  if (!recognizer) { enterPlay(); return; }
+  $("loading").hidden = false; $("camOff").hidden = true;
+  try { await startCamera(); setCamUi(true); keepAwake(); }
+  catch(_) { setCamUi(false); toast("카메라를 켜지 못했어요."); }
+  finally { $("loading").hidden = true; }
+}
+$("btnCamOff").addEventListener("click", stopCamera);
+$("btnCamOn").addEventListener("click", cameraOn);
+$("btnCam").addEventListener("click", () => {
+  if ($("play").hidden) { toast("시작하기를 누르면 카메라가 켜져요."); return; }
+  stream ? stopCamera() : cameraOn();
+});
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && running && stream) keepAwake(); });
 
 async function enterPlay(){
   $("intro").hidden = true; $("play").hidden = false; $("scoreCard").hidden = false; $("loading").hidden = false;
   try {
     if (!recognizer) await loadModel();
     await startCamera();
+    setCamUi(true);
     $("loading").hidden = true;
     keepAwake();
     if (!running) { running = true; schedule(); }
@@ -381,7 +420,7 @@ function schedule(){ if (hasRvfc) video.requestVideoFrameCallback(onFrame); else
 function onFrame(){ try { step(); } finally { schedule(); } }
 
 function step(){
-  if (!(video.readyState >= 2 && recognizer)) return;
+  if (!(stream && video.readyState >= 2 && recognizer)) return;
   if (!hasRvfc && video.currentTime === lastVideoTime) return;
   lastVideoTime = video.currentTime;
   const now = performance.now();
