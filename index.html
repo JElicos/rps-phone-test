@@ -13,7 +13,7 @@
   color-scheme:dark;
 }
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans)}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans);word-break:keep-all;overflow-wrap:anywhere}
 body{padding:env(safe-area-inset-top,0) max(14px,env(safe-area-inset-right,0)) max(20px,env(safe-area-inset-bottom,0)) max(14px,env(safe-area-inset-left,0))}
 main{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px;padding-top:12px}
 [hidden]{display:none!important}
@@ -88,6 +88,15 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .zoom .sub{margin:0;color:var(--muted);font-size:12.5px}
 .sbtn{background:var(--bg2);border:1px solid var(--line);padding:11px 14px;text-align:left;font-size:14px}
 .sbtn.danger{color:var(--lose)}
+.typeCard{position:relative;overflow:hidden;border-radius:18px;padding:20px 18px;background:linear-gradient(135deg,#3a2a14 0%,#2a1f33 55%,#1b2433 100%);border:1px solid #4a3a26;display:flex;flex-direction:column;gap:8px}
+.typeCard .tEm{font-size:46px;line-height:1}
+.typeCard .tKicker{font-size:12.5px;color:var(--accent);font-weight:700;letter-spacing:.04em}
+.typeCard .tName{font-size:24px;font-weight:900;letter-spacing:-.02em}
+.typeCard .tDesc{margin:0;color:#d6dce5;font-size:14.5px}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tags span{background:rgba(255,255,255,.08);border-radius:999px;padding:3px 10px;font-size:12.5px;color:#e5e9ef}
+.typeCard .tStat{font-size:12.5px;color:var(--muted)}
+.saveBtn{align-self:flex-start;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);padding:8px 14px;font-size:13.5px;border-radius:12px;margin-top:4px}
 .foot{text-align:center;color:var(--muted);font-size:12px;padding:6px 0}
 .toast{position:fixed;left:50%;bottom:max(20px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#0b0e14;border:1px solid var(--line);border-radius:12px;padding:10px 16px;font-size:14px;max-width:90vw;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:10}
 </style>
@@ -156,6 +165,15 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
     <h2>나의 플레이 스타일</h2>
     <p class="sub" id="styleSub">10판 이상 플레이하면 습관을 분석해 드려요.</p>
     <p class="sub">로봇이 시작 신호를 보낸 뒤 낸 손만 기록해요.</p>
+    <div class="typeCard" id="typeCard" hidden>
+      <div class="tEm" id="tEm"></div>
+      <div class="tKicker">나의 플레이 유형</div>
+      <div class="tName" id="tName"></div>
+      <p class="tDesc" id="tDesc"></p>
+      <div class="tags" id="tTags"></div>
+      <div class="tStat" id="tStat"></div>
+      <button class="saveBtn" id="btnSaveCard">이미지로 저장</button>
+    </div>
     <div class="bars" id="bars"></div>
     <ul class="insights" id="insights"></ul>
     <div class="predict" id="predict" hidden>
@@ -543,6 +561,94 @@ function analyze(gs){
   return {n, freq, rep, after, hit, tried, next: predictFrom(hs)};
 }
 
+const TYPE_INFO = {
+  ROCK:{em:"✊", name:"바위 고집형", desc:"흔들리지 않는 주먹. 고민 끝엔 결국 바위로 돌아와요."},
+  PAPER:{em:"✋", name:"보 고집형", desc:"모든 걸 감싸 안는 손바닥. 손이 자꾸 활짝 펴져요."},
+  SCISSORS:{em:"✌️", name:"가위 고집형", desc:"날카로운 승부사. 두 손가락에 승부를 걸어요."},
+  STAY:{em:"🏆", name:"승리 유지형", desc:"이긴 손은 믿고 또 내요. 좋은 흐름은 끊지 않아요."},
+  SHIFT:{em:"🔄", name:"패배 후 변신형", desc:"지면 바로 전략을 갈아엎어요. 같은 실수는 두 번 하지 않아요."},
+  REPEAT:{em:"🔁", name:"한 우물형", desc:"방금 낸 손을 또 내요. 한번 꽂히면 밀고 나가요."},
+  FICKLE:{em:"🎲", name:"변덕쟁이형", desc:"같은 손을 연달아 내는 걸 싫어해요. 매번 다른 손으로 상대를 흔들어요."},
+  PATTERN:{em:"🧩", name:"나만의 순서형", desc:"나만의 순서가 있어요. 로봇이 그 순서를 꽤 읽어냈어요."},
+  RANDOM:{em:"🌀", name:"예측 불가형", desc:"로봇도 읽지 못하는 플레이어. 다음 손은 아무도 몰라요."},
+};
+function playType(a){
+  if (a.n < MIN_GAMES) return null;
+  const tags = [];
+  const favs = HANDS.filter(h => tendency(a.freq[h], a.n, 1/3) > 0).sort((x,y) => a.freq[y] - a.freq[x]);
+  const stay = a.after.WIN.n >= MIN_GAMES ? tendency(a.after.WIN.stay, a.after.WIN.n, 1/3) : 0;
+  const lose = a.after.LOSE.n >= MIN_GAMES ? tendency(a.after.LOSE.stay, a.after.LOSE.n, 1/3) : 0;
+  const rep = tendency(a.rep, a.n - 1, 1/3);
+  const readable = a.tried ? tendency(a.hit, a.tried, 1/3) > 0 : false;
+  const keys = [];
+  if (favs.length) { keys.push(favs[0]); tags.push(`${KO[favs[0]]} ${pct(a.freq[favs[0]]/a.n)}`); }
+  if (stay > 0) { keys.push("STAY"); tags.push(`이긴 뒤 유지 ${pct(a.after.WIN.stay/a.after.WIN.n)}`); }
+  if (lose < 0) { keys.push("SHIFT"); tags.push(`진 뒤 변경 ${pct(1 - a.after.LOSE.stay/a.after.LOSE.n)}`); }
+  if (rep > 0) { keys.push("REPEAT"); tags.push(`연속 ${pct(a.rep/(a.n-1))}`); }
+  if (rep < 0) { keys.push("FICKLE"); tags.push(`연속 ${pct(a.rep/(a.n-1))}`); }
+  const key = keys[0] || (readable ? "PATTERN" : "RANDOM");
+  if (a.tried) tags.push(`예측 적중 ${pct(a.hit/a.tried)}`);
+  return {key, ...TYPE_INFO[key], tags, n:a.n, hit:a.hit, tried:a.tried};
+}
+let currentType = null;
+function renderType(a){
+  const t = playType(a); currentType = t;
+  $("typeCard").hidden = !t;
+  if (!t) return;
+  setText("tEm", t.em); setText("tName", t.name); setText("tDesc", t.desc);
+  const box = $("tTags"); box.innerHTML = "";
+  for (const x of t.tags) { const sp = document.createElement("span"); sp.textContent = x; box.appendChild(sp); }
+  setText("tStat", `${t.n}판 기록 기준 · 기록이 쌓이면 유형이 바뀔 수 있어요`);
+}
+function wrapText(c, text, maxW){
+  const out = []; let line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? line + " " + word : word;
+    if (c.measureText(next).width <= maxW || !line) line = next;
+    else { out.push(line); line = word; }
+  }
+  if (line) out.push(line);
+  return out;
+}
+async function saveTypeCard(){
+  const t = currentType; if (!t) return;
+  const W = 1080, H = 1350, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const c = cv.getContext("2d");
+  const g = c.createLinearGradient(0, 0, W, H);
+  g.addColorStop(0, "#3a2a14"); g.addColorStop(.55, "#2a1f33"); g.addColorStop(1, "#141a26");
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const F = '"Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif';
+  c.textBaseline = "top";
+  c.fillStyle = "#ffb020"; c.font = `700 40px ${F}`; c.fillText("가위바위보 로봇 · 나의 플레이 유형", 90, 110);
+  c.font = `220px ${F}`; c.fillText(t.em, 80, 220);
+  c.fillStyle = "#ffffff"; c.font = `900 104px ${F}`; c.fillText(t.name, 90, 520);
+  c.fillStyle = "#d6dce5"; c.font = `500 46px ${F}`;
+  let y = 680; for (const ln of wrapText(c, t.desc, W - 180)) { c.fillText(ln, 90, y); y += 66; }
+  y += 40; c.font = `600 38px ${F}`;
+  let x = 90;
+  for (const tag of t.tags) {
+    const w = c.measureText(tag).width + 56;
+    if (x + w > W - 90) { x = 90; y += 84; }
+    c.fillStyle = "rgba(255,255,255,.1)"; c.beginPath(); c.roundRect(x, y, w, 66, 33); c.fill();
+    c.fillStyle = "#eef2f7"; c.fillText(tag, x + 28, y + 12); x += w + 18;
+  }
+  c.fillStyle = "#97a3b4"; c.font = `500 34px ${F}`;
+  c.fillText(`${t.n}판 기록 기준`, 90, H - 170);
+  c.fillText("jelicos.github.io/rps-phone-test", 90, H - 115);
+  const blob = await new Promise(r => cv.toBlob(r, "image/png"));
+  if (!blob) { toast("이미지를 만들지 못했어요."); return; }
+  const d = new Date(), pad = n => String(n).padStart(2,"0");
+  const name = `플레이유형_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}.png`;
+  const file = new File([blob], name, {type:"image/png"});
+  try {
+    if (navigator.canShare && navigator.canShare({files:[file]})) { await navigator.share({files:[file], title:t.name}); return; }
+  } catch(e) { if (e && e.name === "AbortError") return; }
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast("이미지를 저장했어요.");
+}
+$("btnSaveCard").addEventListener("click", saveTypeCard);
 function renderAll(){
   setText("sWin", session.WIN); setText("sDraw", session.DRAW); setText("sLose", session.LOSE);
   const tot = {WIN:0,DRAW:0,LOSE:0}; for (const g of games) if (tot[g.r] !== undefined) tot[g.r]++;
@@ -550,6 +656,7 @@ function renderAll(){
   setText("totalLine", decided ? `지금까지 ${games.length}판 · 통산 ${tot.WIN}승 ${tot.DRAW}무 ${tot.LOSE}패` : `지금까지 ${games.length}판`);
 
   const a = analyze(games);
+  renderType(a);
   const bars = $("bars"); bars.innerHTML = "";
   for (const h of HANDS) {
     const share = a.n ? a.freq[h]/a.n : 0;
