@@ -82,6 +82,10 @@ details.card[open] summary::after{content:"－"}
 .opts{display:flex;flex-direction:column;gap:10px;margin-top:6px}
 .opt{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}
 .opt input{width:20px;height:20px;accent-color:var(--accent)}
+.opt select{font:inherit;color:var(--fg);background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:8px 10px;max-width:62%}
+.zoom{display:flex;flex-direction:column;gap:6px}
+.zoom input{width:100%;accent-color:var(--accent);height:28px}
+.zoom .sub{margin:0;color:var(--muted);font-size:12.5px}
 .sbtn{background:var(--bg2);border:1px solid var(--line);padding:11px 14px;text-align:left;font-size:14px}
 .sbtn.danger{color:var(--lose)}
 .foot{text-align:center;color:var(--muted);font-size:12px;padding:6px 0}
@@ -140,6 +144,7 @@ details.card[open] summary::after{content:"－"}
   <section class="card">
     <h2>나의 플레이 스타일</h2>
     <p class="sub" id="styleSub">10판 이상 플레이하면 습관을 분석해 드려요.</p>
+    <p class="sub">로봇이 시작 신호를 보낸 뒤 낸 손만 기록해요.</p>
     <div class="bars" id="bars"></div>
     <ul class="insights" id="insights"></ul>
     <div class="predict" id="predict" hidden>
@@ -151,6 +156,12 @@ details.card[open] summary::after{content:"－"}
   <details class="card" id="settings">
     <summary>설정</summary>
     <div class="opts">
+      <label class="opt">카메라 <select id="optCam"><option value="">자동 (후면)</option></select></label>
+      <div class="zoom">
+        <div class="opt">배율 <b id="zoomVal">1.0×</b></div>
+        <input type="range" id="optZoom" min="1" max="3" step="0.1" value="1" aria-label="카메라 배율">
+        <p class="sub" id="zoomNote">카메라를 켜면 조절할 수 있어요.</p>
+      </div>
       <label class="opt">화면 좌우 반전 <input type="checkbox" id="optMirror"></label>
       <label class="opt">손 관절 표시 <input type="checkbox" id="optDraw" checked></label>
       <label class="opt">판 기록 저장 <input type="checkbox" id="optRec" checked></label>
@@ -220,6 +231,12 @@ let recognizer = null, stream = null, facing = "environment", running = false, l
 let confirmed = "-", lastSent = null, hist = [], histStart = 0;
 let goMode = false, goArmed = false, sentAt = 0, resultUntil = 0;
 let lastErrT = 0;
+const PREF_KEY = "rps_robot_camera";
+let prefs = {deviceId:"", zoom:null};
+try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREF_KEY) || "{}")); } catch(_) {}
+function savePrefs(){ try { localStorage.setItem(PREF_KEY, JSON.stringify(prefs)); } catch(_) {} }
+let zoomNative = false, digitalZoom = 1;
+const frame = document.createElement("canvas"), fctx = frame.getContext("2d");
 const session = {WIN:0, DRAW:0, LOSE:0};
 
 function resetHist(now){ hist = []; histStart = now; }
@@ -248,21 +265,77 @@ async function loadModel(){
 async function startCamera(){
   if (stream) stream.getTracks().forEach(t => t.stop());
   setText("loadingText", "카메라를 켜는 중이에요…");
-  stream = await navigator.mediaDevices.getUserMedia({audio:false,
-    video:{facingMode:{ideal:facing}, width:{ideal:1280}, height:{ideal:720}}});
+  const base = {width:{ideal:1280}, height:{ideal:720}, zoom:true};
+  const pick = prefs.deviceId ? {deviceId:{exact:prefs.deviceId}} : {facingMode:{ideal:facing}};
+  try { stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{...base, ...pick}}); }
+  catch(e) {
+    if (!prefs.deviceId) throw e;
+    prefs.deviceId = ""; savePrefs();
+    stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{...base, facingMode:{ideal:facing}}});
+  }
   video.srcObject = stream; await video.play();
-  $("optMirror").checked = facing === "user"; applyMirror();
+  const track = stream.getVideoTracks()[0];
+  const fm = track.getSettings ? track.getSettings().facingMode : null;
+  $("optMirror").checked = fm ? fm === "user" : facing === "user";
+  setupZoom(track);
+  fillCameraList();
   confirmed = "-"; lastSent = null; resetHist(performance.now());
 }
 function applyMirror(){
-  const m = $("optMirror").checked ? "scaleX(-1)" : "none";
-  video.style.transform = m; canvas.style.transform = m;
+  const mir = $("optMirror").checked;
+  video.style.transform = `${mir ? "scaleX(-1) " : ""}scale(${digitalZoom})`;
+  canvas.style.transform = mir ? "scaleX(-1)" : "none";
 }
+const fmtZoom = z => (Math.round(z*10)/10).toFixed(1) + "×";
+function setupZoom(track){
+  const r = $("optZoom");
+  let caps = null, set = {};
+  try { caps = track.getCapabilities ? track.getCapabilities() : null; set = track.getSettings ? track.getSettings() : {}; } catch(_) {}
+  zoomNative = !!(caps && caps.zoom && typeof caps.zoom.max === "number" && "zoom" in set && caps.zoom.max > caps.zoom.min);
+  if (zoomNative) {
+    r.min = caps.zoom.min; r.max = Math.min(caps.zoom.max, 10); r.step = caps.zoom.step || 0.1;
+    setText("zoomNote", `카메라 자체 배율 · ${fmtZoom(caps.zoom.min)} ~ ${fmtZoom(Math.min(caps.zoom.max, 10))}`);
+  } else {
+    r.min = 1; r.max = 3; r.step = 0.1;
+    setText("zoomNote", "이 카메라는 자체 배율 조절을 지원하지 않아 화면을 잘라 확대해요. 1배보다 넓게는 볼 수 없어요. 더 넓게 보려면 위에서 다른 카메라를 골라 보세요.");
+  }
+  const start = prefs.zoom != null ? prefs.zoom : (zoomNative ? set.zoom : 1);
+  applyZoom(Math.min(Number(r.max), Math.max(Number(r.min), start)), false);
+}
+function applyZoom(z, save = true){
+  $("optZoom").value = z;
+  const track = stream && stream.getVideoTracks()[0];
+  if (zoomNative && track) { digitalZoom = 1; track.applyConstraints({advanced:[{zoom:z}]}).catch(() => {}); }
+  else digitalZoom = Math.max(1, z);
+  applyMirror();
+  setText("zoomVal", fmtZoom(z));
+  if (save) { prefs.zoom = z; savePrefs(); }
+}
+$("optZoom").addEventListener("input", e => applyZoom(Number(e.target.value)));
+async function fillCameraList(){
+  const sel = $("optCam");
+  try {
+    const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+    sel.innerHTML = "";
+    const auto = document.createElement("option"); auto.value = ""; auto.textContent = "자동 (후면)"; sel.appendChild(auto);
+    cams.forEach((c, i) => {
+      const o = document.createElement("option"); o.value = c.deviceId;
+      o.textContent = c.label ? c.label.replace(/camera2\s*/i, "카메라 ").replace(/facing back/i, "후면").replace(/facing front/i, "전면") : `카메라 ${i+1}`;
+      sel.appendChild(o);
+    });
+    sel.value = prefs.deviceId && cams.some(c => c.deviceId === prefs.deviceId) ? prefs.deviceId : "";
+  } catch(_) {}
+}
+$("optCam").addEventListener("change", async e => {
+  prefs.deviceId = e.target.value; prefs.zoom = null; savePrefs();
+  try { await startCamera(); } catch(_) { toast("이 카메라를 켜지 못했어요."); }
+});
 $("optMirror").addEventListener("change", applyMirror);
 $("optDraw").addEventListener("change", () => { if (!$("optDraw").checked) ctx.clearRect(0,0,canvas.width,canvas.height); });
 $("btnFlip").addEventListener("click", async () => {
   if (!stream) return;
   facing = facing === "environment" ? "user" : "environment";
+  prefs.deviceId = ""; prefs.zoom = null; savePrefs();
   try { await startCamera(); } catch(_) { toast("카메라를 바꾸지 못했어요."); }
 });
 
@@ -292,10 +365,8 @@ $("btnStart").addEventListener("click", async () => {
 });
 $("btnSolo").addEventListener("click", () => enterPlay());
 
-function draw(lm){
-  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
-    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-  }
+function draw(lm, sw, sh){
+  if (canvas.width !== sw || canvas.height !== sh) { canvas.width = sw; canvas.height = sh; }
   ctx.clearRect(0,0,canvas.width,canvas.height);
   if (!lm) return;
   const w = canvas.width, h = canvas.height, lw = Math.max(2, w/300);
@@ -315,27 +386,33 @@ function step(){
   lastVideoTime = video.currentTime;
   const now = performance.now();
   let res = null;
-  try { res = recognizer.recognizeForVideo(video, now); }
+  let src = video, sw = video.videoWidth, sh = video.videoHeight;
+  if (digitalZoom > 1 && sw && sh) {
+    const cw = Math.round(sw / digitalZoom), ch = Math.round(sh / digitalZoom);
+    if (frame.width !== cw || frame.height !== ch) { frame.width = cw; frame.height = ch; }
+    fctx.drawImage(video, (sw - cw) / 2, (sh - ch) / 2, cw, ch, 0, 0, cw, ch);
+    src = frame; sw = cw; sh = ch;
+  }
+  try { res = recognizer.recognizeForVideo(src, now); }
   catch(e){ if (now - lastErrT > 3000) { console.warn(e); lastErrT = now; } }
   let label = "NO HAND", lm = null;
   if (res && res.landmarks && res.landmarks.length) { lm = res.landmarks[0]; label = classify(lm); }
-  if ($("optDraw").checked) draw(lm);
+  if ($("optDraw").checked) draw(lm, sw, sh);
 
   const v = vote(now, label);
   if (v === "NO HAND") { confirmed = "-"; lastSent = null; }
   else if (v && v !== "UNKNOWN") confirmed = v;
 
   if (SEND_CODE[confirmed] && lastSent === null) {
-    if (!goMode) play(confirmed);
-    else if (goArmed) { goArmed = false; play(confirmed); }
+    if (!goMode) play(confirmed, false);
+    else if (goArmed) { goArmed = false; play(confirmed, true); }
   }
   renderHud(now, label);
 }
 
-function play(hand){
+function play(hand, afterGo){
   lastSent = hand; sentAt = performance.now();
-  recordGame(hand);
-  if (bleWrite) send(SEND_CODE[hand]);
+  if (bleWrite) { send(SEND_CODE[hand]); if (afterGo) recordGame(hand); }
 }
 
 function renderHud(now, label){
