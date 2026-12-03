@@ -520,7 +520,20 @@ function renderHud(now, label){
 }
 function lastResultFresh(){ const g = games[games.length-1]; return !!(g && g.r && Date.now() - g.t < ATTACH_MS); }
 
+let lastGoWall = 0;
+function onTimeout(){
+  goArmed = false; sentAt = 0;
+  const g = games[games.length-1];
+  if (g && !g.r && g.t >= lastGoWall) { games.pop(); saveGames(); renderAll(); }
+  const el = $("result");
+  el.className = "result DRAW";
+  setText("resBig", "시간 초과");
+  setText("resVs", "로봇이 손을 받지 못했어요. 이번 판은 기록하지 않아요.");
+  resultUntil = performance.now() + RESULT_SHOW_MS;
+  el.hidden = false;
+}
 function onGo(){
+  lastGoWall = Date.now();
   goMode = true; goArmed = true;
   confirmed = "-"; lastSent = null; resetHist(performance.now());
   resultUntil = 0;
@@ -545,12 +558,16 @@ function recordGame(hand){
 }
 function parseBoardLine(line){
   const u = line.toUpperCase();
-  let res = null;
-  if (/ROBOT\s*WIN/.test(u)) res = "LOSE";
-  else if (/HUMAN\s*WIN|YOU\s*WIN|^\s*WIN\s*$/.test(u)) res = "WIN";
-  else if (/\bDRAW\b/.test(u)) res = "DRAW";
-  else if (/^\s*LOSE\s*$|YOU\s*LOSE/.test(u)) res = "LOSE";
-  const m = u.match(/ROBOT\s*[:=]\s*([RPS])\b/);
+  if (/^\s*TIMEOUT\s*$/.test(u)) { onTimeout(); return; }
+  const bot = u.match(/^\s*BOT\s+([RPS])\s+(WIN|DRAW|LOSE)\s*$/);
+  let res = bot ? bot[2] : null;
+  if (!bot) {
+    if (/ROBOT\s*WIN/.test(u)) res = "LOSE";
+    else if (/HUMAN\s*WIN|YOU\s*WIN|^\s*WIN\s*$/.test(u)) res = "WIN";
+    else if (/\bDRAW\b/.test(u)) res = "DRAW";
+    else if (/^\s*LOSE\s*$|YOU\s*LOSE/.test(u)) res = "LOSE";
+  }
+  const m = bot ? [null, bot[1]] : u.match(/ROBOT\s*[:=]\s*([RPS])\b/);
   const g = games[games.length-1];
   if (!g || Date.now() - g.t > ATTACH_MS || (!res && !m)) return;
   if (m && !g.rb) g.rb = CODE_HAND[m[1]];
@@ -806,12 +823,15 @@ async function send(code){
     else await bleWrite.writeValue(data);
   } catch(e){ toast("로봇에게 보내지 못했어요."); }
 }
+function handleBoardLine(line){
+  if (line.trim().toUpperCase() === "GO") onGo(); else parseBoardLine(line);
+}
 function onNotify(ev){
   rxBuf += dec.decode(ev.target.value);
   let i; while ((i = rxBuf.indexOf("\n")) >= 0) {
     const line = rxBuf.slice(0,i).trim(); rxBuf = rxBuf.slice(i+1);
     if (!line) continue;
-    if (line.toUpperCase() === "GO") onGo(); else parseBoardLine(line);
+    handleBoardLine(line);
   }
   if (rxBuf.length > 200) { parseBoardLine(rxBuf.trim()); rxBuf = ""; }
 }
@@ -874,15 +894,15 @@ const FAKE_GO_WAIT_MS = 7000, FAKE_NEXT_MS = 4500;
 function fakeGo(){
   clearTimeout(fakeTimer);
   if (!stream || !recognizer) { fakeTimer = setTimeout(fakeGo, 1500); return; }
-  fakeWaiting = true; onGo();
-  fakeTimer = setTimeout(() => { fakeWaiting = false; fakeGo(); }, FAKE_GO_WAIT_MS);
+  fakeWaiting = true; handleBoardLine("GO");
+  fakeTimer = setTimeout(() => { fakeWaiting = false; handleBoardLine("TIMEOUT"); fakeTimer = setTimeout(fakeGo, RESULT_SHOW_MS + 1500); }, FAKE_GO_WAIT_MS);
 }
 function fakeReceive(code){
   if (!fakeWaiting || !CODE_HAND[code]) return;
   fakeWaiting = false; clearTimeout(fakeTimer);
   const r = "RPS"[Math.floor(Math.random() * 3)];
-  const res = r === code ? "DRAW" : (CODE_HAND[code] === BEATS[CODE_HAND[r]] ? "HUMAN WIN" : "ROBOT WIN");
-  setTimeout(() => parseBoardLine(`H:${code} ROBOT:${r} RESULT:${res}`), 500);
+  const res = r === code ? "DRAW" : (CODE_HAND[code] === BEATS[CODE_HAND[r]] ? "WIN" : "LOSE");
+  setTimeout(() => handleBoardLine(`BOT ${r} ${res}`), 500);
   fakeTimer = setTimeout(fakeGo, 500 + FAKE_NEXT_MS);
 }
 function startFakeRobot(){
