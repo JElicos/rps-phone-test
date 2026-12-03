@@ -866,15 +866,33 @@ function startFakeRobot(){
   setRobot("on");
   fakeTimer = setTimeout(fakeGo, 2500);
 }
-function fillDemo(n){
-  const now = Date.now();
+const PERSONAS = ["ROCK","PAPER","SCISSORS","STAY","SHIFT","REPEAT","FICKLE","RANDOM"];
+let lastPersona = "";
+const rnd3 = () => HANDS[Math.floor(Math.random() * 3)];
+const pickFrom = arr => arr[Math.floor(Math.random() * arr.length)];
+function genPersona(p){
+  const n = p === "STAY" || p === "SHIFT" ? 45 : 30, now = Date.now(), out = [];
   for (let i = 0; i < n; i++) {
-    const h = Math.random() < .6 ? "ROCK" : HANDS[Math.floor(Math.random() * 3)];
-    const rb = HANDS[Math.floor(Math.random() * 3)];
-    const r = h === rb ? "DRAW" : (h === BEATS[rb] ? "WIN" : "LOSE");
-    games.push({t: now - (n - i) * 60000, h, r, rb});
+    const prev = out[i-1];
+    let h;
+    if (HANDS.includes(p)) h = Math.random() < .7 ? p : rnd3();
+    else if (p === "FICKLE") h = pickFrom(HANDS.filter(x => !prev || x !== prev.h));
+    else if (p === "REPEAT") h = prev && Math.random() < .75 ? prev.h : rnd3();
+    else if (p === "STAY") h = prev && prev.r === "WIN" ? prev.h : rnd3();
+    else if (p === "SHIFT") h = prev && prev.r === "LOSE" ? pickFrom(HANDS.filter(x => x !== prev.h)) : rnd3();
+    else h = rnd3();
+    const rb = rnd3();
+    out.push({t: now - (n - i) * 60000, h, rb, r: h === rb ? "DRAW" : (h === BEATS[rb] ? "WIN" : "LOSE")});
   }
-  saveGames(); renderAll(); toast(`체험용 기록 ${n}판을 넣었어요.`);
+  return out;
+}
+function fillDemo(){
+  const p = pickFrom(PERSONAS.filter(x => x !== lastPersona));
+  let g = genPersona(p);
+  for (let i = 0; i < 50; i++) { const t = playType(analyze(g)); if (t && t.key === p) break; g = genPersona(p); }
+  lastPersona = p;
+  games = g; saveGames(); setRevealed(""); renderAll();
+  toast(`가상의 플레이어가 ${games.length}판을 했어요. 카드를 눌러 보세요.`);
 }
 if (DEMO) {
   const tag = document.createElement("span"); tag.textContent = "체험 모드";
@@ -882,8 +900,8 @@ if (DEMO) {
   document.querySelector(".brand").appendChild(tag);
   introError("");
   setText("introMsg", ""); $("btnSolo").hidden = true;
-  const b = document.createElement("button"); b.className = "sbtn"; b.textContent = "체험용 기록 10판 넣기";
-  b.addEventListener("click", () => fillDemo(10));
+  const b = document.createElement("button"); b.className = "sbtn"; b.textContent = "랜덤 가상 플레이어 기록 만들기";
+  b.addEventListener("click", fillDemo);
   $("btnExport").before(b);
 }
 renderAll();
